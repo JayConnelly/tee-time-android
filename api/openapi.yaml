@@ -1,0 +1,429 @@
+openapi: 3.0.3
+info:
+  title: Tee Time Phone API
+  version: 0.1.0
+  description: |
+    Contract between the Android voice app and the tee-time-bot process on the
+    home PC. The phone never sees Invited Clubs credentials. Playwright, wake-mypc,
+    and the booking races stay on the PC.
+
+    Canonical copy of this file should also live in tee-time-bot at
+    docs/phone-api.yaml. The phone app follows this document. A portal change
+    ships on the PC. A voice change ships in the Android repo.
+
+    Every route except the description of auth itself requires
+    `Authorization: Bearer <TEE_TIME_API_TOKEN>`. The token is a shared secret
+    in the PC's environment and in the phone's settings. It is not the club password.
+servers:
+  - url: http://{host}:8765
+    description: tee-time-bot web process. Use the PC's Tailscale name when away from home.
+    variables:
+      host:
+        default: 127.0.0.1
+security:
+  - bearerAuth: []
+tags:
+  - name: health
+  - name: schedule
+  - name: booking
+paths:
+  /api/health:
+    get:
+      tags: [health]
+      summary: Reachability check. Does not log into the club.
+      operationId: health
+      responses:
+        "200":
+          description: The process is up.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /api/status:
+    get:
+      tags: [schedule]
+      summary: Lanes and any wake-mypc booking already scheduled on the PC.
+      description: |
+        Reads local state (instance config and wake-mypc booking.json).
+        Does not open the Invited page.
+      operationId: status
+      responses:
+        "200":
+          description: Current lanes.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Status"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /api/preview:
+    get:
+      tags: [booking]
+      summary: Say whether a date would schedule a wake or book now.
+      description: Does not book and does not open the club site.
+      operationId: preview
+      parameters:
+        - $ref: "#/components/parameters/course"
+        - $ref: "#/components/parameters/date"
+      responses:
+        "200":
+          description: The plan for that course and date.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Preview"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /api/book:
+    post:
+      tags: [booking]
+      summary: Plan a booking, or run it when confirm is true.
+      description: |
+        `confirm: false` returns the spoken plan and does not book.
+        `confirm: true` runs the same get-ttime path as the web UI.
+        Dates more than 9 days out schedule a PC wake. Dates inside that
+        window book now or wait for release.
+      operationId: book
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BookRequest"
+      responses:
+        "200":
+          description: Plan, or the result of running it.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BookResult"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /api/cancel:
+    post:
+      tags: [booking]
+      summary: Cancel a scheduled wake. Does not cancel a tee time already on the club site.
+      operationId: cancel
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CancelRequest"
+      responses:
+        "200":
+          description: What was cancelled.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CancelResult"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /api/tee-times:
+    get:
+      tags: [schedule]
+      summary: Snapshot the phone caches and reads back out loud.
+      description: |
+        Fast. Returns the last snapshot the PC has saved. Does not log into
+        the club. Includes pending wakes and, once the PC can read the Invited
+        reservations page, tee times already booked there.
+      operationId: listTeeTimes
+      responses:
+        "200":
+          description: The snapshot.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TeeTimeSnapshot"
+              example:
+                $ref: "#/components/examples/snapshot"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /api/tee-times/refresh:
+    post:
+      tags: [schedule]
+      summary: Rebuild the snapshot. This is the slow path.
+      description: |
+        The PC re-reads pending wakes immediately. Reading the Invited
+        reservations page is part of this call once that scraper exists, and
+        it can take as long as a portal login. The phone should call this
+        only when asked to check again, then replace its local cache with
+        the body.
+      operationId: refreshTeeTimes
+      responses:
+        "200":
+          description: The new snapshot.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TeeTimeSnapshot"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Shared secret TEE_TIME_API_TOKEN. Not the Invited password.
+  parameters:
+    course:
+      name: course
+      in: query
+      required: true
+      schema:
+        $ref: "#/components/schemas/CourseKey"
+    date:
+      name: date
+      in: query
+      required: true
+      description: Play date, YYYY-MM-DD.
+      schema:
+        type: string
+        format: date
+  responses:
+    Unauthorized:
+      description: Missing or wrong bearer token.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    BadRequest:
+      description: The course, date, time, or lane was not usable.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+  examples:
+    snapshot:
+      value:
+        fetched_at: "2026-07-01T16:40:00-05:00"
+        portal_checked_at: null
+        portal_available: false
+        portal_note: "The PC has not read the Invited reservations page yet."
+        tee_times:
+          - id: "a:2026-07-12:08:04:scheduled"
+            race: a
+            person: Jay
+            course_key: flintrock
+            course_label: Flintrock Falls
+            play_date: "2026-07-12"
+            play_time: "08:04"
+            play_date_display: "Sun, Jul 12"
+            play_time_display: "8:04 AM"
+            multi_grab: false
+            source: scheduled
+            status: scheduled
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+    Health:
+      type: object
+      required: [ok, version]
+      properties:
+        ok:
+          type: boolean
+        version:
+          type: string
+          example: "0.1.0"
+    CourseKey:
+      type: string
+      enum: [hills, flintrock, live-oak, yaupon]
+    Race:
+      type: string
+      enum: [a, b]
+      description: a is Jay's lane. b is Rhona's lane.
+    TeeTimeSource:
+      type: string
+      enum: [portal, scheduled]
+    TeeTimeStatus:
+      type: string
+      enum: [booked, scheduled]
+    Action:
+      type: string
+      enum: [schedule, book, release_book, preview]
+    Lane:
+      type: object
+      required: [race, person, scheduled, credentials_ok]
+      properties:
+        race:
+          $ref: "#/components/schemas/Race"
+        person:
+          type: string
+          description: Display name for the lane.
+        scheduled:
+          type: boolean
+        course_key:
+          $ref: "#/components/schemas/CourseKey"
+        course_label:
+          type: string
+        play_date:
+          type: string
+          format: date
+        play_time:
+          type: string
+          description: 24-hour HH:MM.
+          example: "08:04"
+        play_date_display:
+          type: string
+        play_time_display:
+          type: string
+        multi_grab:
+          type: boolean
+        sweep_display:
+          type: string
+        credentials_ok:
+          type: boolean
+        error:
+          type: string
+          nullable: true
+    Status:
+      type: object
+      required: [any_scheduled, lanes]
+      properties:
+        any_scheduled:
+          type: boolean
+        lanes:
+          type: array
+          items:
+            $ref: "#/components/schemas/Lane"
+    Preview:
+      type: object
+      required: [action, days_out, summary]
+      properties:
+        action:
+          $ref: "#/components/schemas/Action"
+        days_out:
+          type: integer
+        summary:
+          type: string
+          description: Sentence the phone can speak unchanged.
+    BookLane:
+      type: object
+      required: [race, course, date, time]
+      properties:
+        race:
+          $ref: "#/components/schemas/Race"
+        course:
+          $ref: "#/components/schemas/CourseKey"
+        date:
+          type: string
+          format: date
+        time:
+          type: string
+          example: "08:04"
+        multi_grab:
+          type: boolean
+          default: false
+    BookRequest:
+      type: object
+      required: [confirm, lanes]
+      properties:
+        confirm:
+          type: boolean
+          description: False returns the plan. True runs get-ttime.
+        lanes:
+          type: array
+          minItems: 1
+          maxItems: 2
+          items:
+            $ref: "#/components/schemas/BookLane"
+    BookResult:
+      type: object
+      required: [executed, action, summary]
+      properties:
+        executed:
+          type: boolean
+        action:
+          $ref: "#/components/schemas/Action"
+        days_out:
+          type: integer
+        summary:
+          type: string
+        message:
+          type: string
+    CancelRequest:
+      type: object
+      properties:
+        race:
+          anyOf:
+            - $ref: "#/components/schemas/Race"
+            - type: "null"
+          description: Omit or null to cancel both lanes.
+    CancelResult:
+      type: object
+      required: [summary]
+      properties:
+        summary:
+          type: string
+    TeeTime:
+      type: object
+      required:
+        - id
+        - race
+        - person
+        - course_key
+        - course_label
+        - play_date
+        - play_time
+        - source
+        - status
+      properties:
+        id:
+          type: string
+        race:
+          $ref: "#/components/schemas/Race"
+        person:
+          type: string
+        course_key:
+          $ref: "#/components/schemas/CourseKey"
+        course_label:
+          type: string
+        play_date:
+          type: string
+          format: date
+        play_time:
+          type: string
+        play_date_display:
+          type: string
+        play_time_display:
+          type: string
+        multi_grab:
+          type: boolean
+        source:
+          $ref: "#/components/schemas/TeeTimeSource"
+        status:
+          $ref: "#/components/schemas/TeeTimeStatus"
+    TeeTimeSnapshot:
+      type: object
+      required: [fetched_at, portal_available, tee_times]
+      properties:
+        fetched_at:
+          type: string
+          format: date-time
+          description: When the PC assembled this snapshot. The phone speaks this.
+        portal_checked_at:
+          type: string
+          format: date-time
+          nullable: true
+        portal_available:
+          type: boolean
+          description: True once the snapshot includes a fresh read of the Invited reservations page.
+        portal_note:
+          type: string
+          nullable: true
+        tee_times:
+          type: array
+          items:
+            $ref: "#/components/schemas/TeeTime"
