@@ -1,0 +1,36 @@
+{
+  "fetched_at": "2026-07-01T16:40:00-05:00",
+  "portal_checked_at": null,
+  "portal_available": false,
+  "portal_note": "The PC has not read the Invited reservations page yet.",
+  "tee_times": [
+    {
+      "id": "a:2026-07-12:08:04:scheduled",
+      "race": "a",
+      "person": "Jay",
+      "course_key": "flintrock",
+      "course_label": "Flintrock Falls",
+      "play_date": "2026-07-12",
+      "play_time": "08:04",
+      "play_date_display": "Sun, Jul 12",
+      "play_time_display": "8:04 AM",
+      "multi_grab": false,
+      "source": "scheduled",
+      "status": "scheduled"
+    },
+    {
+      "id": "b:2026-07-12:09:12:portal",
+      "race": "b",
+      "person": "Rhona",
+      "course_key": "live-oak",
+      "course_label": "Live Oak",
+      "play_date": "2026-07-12",
+      "play_time": "09:12",
+      "play_date_display": "Sun, Jul 12",
+      "play_time_display": "9:12 AM",
+      "multi_grab": false,
+      "source": "portal",
+      "status": "booked"
+    }
+  ]
+}
